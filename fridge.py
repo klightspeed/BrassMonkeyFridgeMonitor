@@ -79,7 +79,8 @@ class FridgeUnitData:
     temperature_correction_mid: int
     temperature_correction_cold: int
     temperature_correction_halt: int
-    current_temperature: int
+    current_temperature: Optional[int]
+    off: bool = False     # True when this zone is switched off (sentinel 0x80)
 
 
 @dataclass
@@ -137,6 +138,7 @@ def decode_unit1_data(data: Union[bytes, bytearray]) -> FridgeUnitData:
     current_temperature = \
         struct.unpack_from('>bxxbxxbbbbb', data, 4)
 
+    off = current_temperature == -128   # 0x80: zone switched off at the panel
     return FridgeUnitData(
         target_temperature = target_temperature,
         hysteresis = hysteresis,
@@ -144,7 +146,8 @@ def decode_unit1_data(data: Union[bytes, bytearray]) -> FridgeUnitData:
         temperature_correction_mid = temperature_correction_mid,
         temperature_correction_cold = temperature_correction_cold,
         temperature_correction_halt = temperature_correction_halt,
-        current_temperature = current_temperature
+        current_temperature = None if off else current_temperature,
+        off = off
     )
 
 
@@ -159,6 +162,7 @@ def decode_unit2_data(data: Union[bytes, bytearray]) -> Optional[FridgeUnitData]
     current_temperature = \
         struct.unpack_from('>bxxbbbbbb', data, 18)
 
+    off = current_temperature == -128   # 0x80: zone switched off at the panel
     return FridgeUnitData(
         target_temperature = target_temperature,
         hysteresis = hysteresis,
@@ -166,7 +170,8 @@ def decode_unit2_data(data: Union[bytes, bytearray]) -> Optional[FridgeUnitData]
         temperature_correction_mid = temperature_correction_mid,
         temperature_correction_cold = temperature_correction_cold,
         temperature_correction_halt = temperature_correction_halt,
-        current_temperature = current_temperature
+        current_temperature = None if off else current_temperature,
+        off = off
     )
 
 
@@ -183,8 +188,11 @@ def decode_fridge_data(data: Union[bytes, bytearray]) -> FridgeData:
 
     running_status = None
 
+    # Running status is at offset 0x1B (27), not 28, and unpack_from returns a
+    # tuple. Decoded on a dual-zone 95L: 0 = idle/compressor off, 1 = cooling
+    # Unit 1 (Left), 2 = cooling Unit 2 (Right). The single compressor alternates.
     if len(data) >= 28:
-        running_status = struct.unpack_from('B', data, 28)
+        running_status = struct.unpack_from('B', data, 27)[0]
 
     battery_voltage = battery_voltage_int + battery_voltage_frac / 10
 
