@@ -90,7 +90,7 @@ Offset | Name | Description
 -------|------|------------
 0x00   | locked | Fridge controls locked (0=Unlocked, 1=Locked)
 0x01   | poweredOn | Fridge switched on (0=Off, 1=On)
-0x02   | runMode | Fridge running mode (0=Max, 1=Eco)
+0x02   | runMode | Variable-speed compressor speed / mode (0=Max = full speed, 1=Eco = reduced speed)
 0x03   | batSaver | Low voltage cutout level (0=Low, 1=Mid, 2=High)
 0x04   | leftTarget | Unit 1 (Left) target temperature
 0x05   | tempMax | Maximum selectable temperature
@@ -120,7 +120,9 @@ Offset | Name | Description
 0x18   | rightTCCold | Unit 2 (Right) temperature correction when below -12°C
 0x19   | rightTCHalt | Unit 2 (Right) temperature correction when shut down
 0x1A   | rightCurrent | Unit 2 (Right) current temperature
-0x1B   | runningStatus | Running Status (Unknown - I don't have a dual-zone fridge to test with)
+0x1B   | runningStatus | Zone the compressor is cooling: 0=Idle/off, 1=Unit 1 (Left), 2=Unit 2 (Right). Single compressor, alternates between zones.
+
+When a zone is switched off at the panel (hold the `+` or `-` button together with the power button for ~3s), that zone's current-temperature byte reads `0x80` (-128) as an "off" sentinel: `leftCurrent` (0x0E) for Unit 1, `rightCurrent` (0x1A) for Unit 2.
 
 ### Fridge Set Data structure
 
@@ -132,7 +134,7 @@ Offset | Name | Description
 -------|------|------------
 0x00   | locked | Fridge controls locked (0=Unlocked, 1=Locked)
 0x01   | poweredOn | Fridge switched on (0=Off, 1=On)
-0x02   | runMode | Fridge running mode (0=Max, 1=Eco)
+0x02   | runMode | Variable-speed compressor speed / mode (0=Max = full speed, 1=Eco = reduced speed)
 0x03   | batSaver | Low voltage cutout level (0=Low, 1=Mid, 2=High)
 0x04   | leftTarget | Unit 1 (Left) target temperature
 0x05   | tempMax | Maximum selectable temperature
