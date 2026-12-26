@@ -19,6 +19,8 @@ options:
 -t POLLINTERVAL, --pollinterval POLLINTERVAL
     : Poll interval in seconds (default: 10)
 
+TODO: add a protocol option to specify refrigerator protocol, auto-detecting based on manufacturer / model
+
 ## Requirements
 
 This script uses [bleak](https://github.com/hbldh/bleak) as its bluetooth library.
@@ -34,9 +36,11 @@ Platform-specific requirements are:
 * Debian: Python 3.9+ and BlueZ 5.55+ are available in Debian 11 (Bullseye) and later
 * Fedora: Python 3.9+ and BlueZ 5.55+ have been avaiable since Fedora 33
 
-## Technical
+## Background
 
 This script was put together after capturing the bluetooth traffic between the Alpicool CAR FRIDGE FREEZER android app and the refrigerator, then extracting the javascript from version 2.0.0 of that app to determine the exact packet structure (the current at the time 2.2.9 version has the javascript compiled into Hermes bytecode).
+
+# Alpicool / Brass Monkey fridges
 
 The app enables notifications on characteristic 0x1236 of GATT service 0x1234, and sends commands on characteristic 0x1235 of GATT service 0x1234
 
@@ -50,7 +54,7 @@ Connecting to the BLE device locks out all other clients and disables BLE advert
 
 My fridge has a bluetooth device name of `WT-0001`, and the app also looks for bluetooth device names starting with `A1-`, `AK1-`, `AK2-`, or `AK3-`
 
-### Command and notification structure:
+## Command and notification structure:
 
 Header:
 
@@ -69,7 +73,7 @@ len + 1 | 2       | Checksum (big-endian 16-bit sum over all bytes in the packet
 
 This is almost certainly a bluetooth interface to a serial interface, with command packets -> TxD and notify packets -> RxD. This could also explain why some refrigerators have split notify packets.
 
-### Command / Response codes:
+## Command / Response codes:
 
 Code | Name | Description
 -----|------|------------
@@ -80,7 +84,7 @@ Code | Name | Description
 0x05 | setLeft | Set Unit 1 (Left) target temperature (command and response data is the signed 8-bit integer temperature in the configured temperature units)
 0x06 | setRight | Set Unit 2 (Right) target temperature (command and response data is the signed 8-bit integer temperature in the configured temperature units)
 
-### Fridge Query Data structure:
+## Fridge Query Data structure:
 
 This structure is sent by the refrigerator controller in response to a query and setOther commands.
 
@@ -124,7 +128,7 @@ Offset | Name | Description
 
 When a zone is switched off at the panel (hold the `+` or `-` button together with the power button for ~3s), that zone's current-temperature byte reads `0x80` (-128) as an "off" sentinel: `leftCurrent` (0x0E) for Unit 1, `rightCurrent` (0x1A) for Unit 2.
 
-### Fridge Set Data structure
+## Fridge Set Data structure
 
 This structure is sent to the refrigerator controller in the set command
 
@@ -163,7 +167,7 @@ Offset | Name | Description
 0x17   | | Always zero
 0x18   | | Always zero
 
-### App Command flow
+## App Command flow
 
 When connecting to a fridge, the app sends a bind command and waits for a bind notify message to confirm that you are connecting to the correct fridge.
 
@@ -197,3 +201,86 @@ Setting anything else sends a Set command with all of the unchanged values fille
 2023-09-05 19:54:15.991368  0x1235  Write   fe fe 03 01 02 00
 2023-09-05 19:54:16.071697  0x1236  Notify  fe fe 15 01 00 01 00 02 ec 14 ec 02 00 00 00 00 00 00 f7 7f 0b 01 05 85
 ```
+
+# ICECO / Adventure Kings Navigator fridges
+
+ICECO / Adventure Kings Navigator fridges appear to use a line-based protocol (lines ending with a linefeed, wrapped in BLE ATT write / notify).
+
+The fridge sends a notification every 15 seconds, whenever a value changes, or after certain commands.
+
+The fridge also stops sending notifications a few seconds after the power-off command is sent.
+
+The fridge has the following device information:
+- Manufacturer Name: "ICECO"
+- Model Number: "kings"
+- PnP ID:
+  - Vendor ID: 0415
+  - Product ID: 0308
+  - Product Version: 0007
+  - Modalias: bluetooth:v0415p0308d0007
+
+The fridge exposes two services, each with 2 characteristics:
+
+- Service: 0000fff0-0000-1000-8000-00805f9b34fb
+  - Characteristic: 0000fff1-0000-1000-8000-00805f9b34fb (Write, Write No Response)
+  - Characteristic: 0000fff4-0000-1000-8000-00805f9b34fb (Notify, Read)
+- Service: 0000ae00-0000-1000-8000-00805f9b34fb
+  - Characteristic: 0000ae01-0000-1000-8000-00805f9b34fb (Write No Response)
+  - Characteristic: 0000ae02-0000-1000-8000-00805f9b34fb (Notify)
+
+The Kings Fridge app only appears to use the first service.
+
+## Notifications and commands
+
+Notifications and commands consist of 2 or 3 slash-prefixed parts:
+```
+/S{OpCode}/{??}[/{Fields}]
+```
+
+No | Name   | Format   | Description
+---|--------|----------|---------------------
+1  | Opcode | `S%02X`  | `S##`, where `##` is the opcode
+2  | ??     | `%d`     | Originally thought to be field count; `11` for notifications, `1` for writes
+3  | Fields | `%s`     | Comma-delimited Notification fields / command arguments
+
+When connecting to a refrigerator, the Kings Fridge app sends the following commands:
+```
+/SF2/1
+/S00/1/-01
+```
+
+The fridge takes up to 500ms to send updated readings in response to a command, and any readings before that can have the old settings.
+
+### Notify Opcode 00
+
+Opcode 00 is used by notifications for readings.
+
+No | Name                     | Format                                                           | Description
+---|--------------------------|------------------------------------------------------------------|------------
+1  | Zones                    | `%1d`                                                            | 1 = single-zone (separator out), 2 = dual-zone (separator in)
+2  | Power                    | `%1d`                                                            | 0 = Off, 1 = On
+3  | Unit                     | `%1d`                                                            | 1 = Celsius, 2 = Farenheit
+4  | Left Temp                | `%+03d` for Celsius; `%03d` for Farenheit                        | Temperature in selected unit
+5  | Right Temp               | `%+03d` for Celsius; `%03d` for Farenheit; `000` for single-zone | Temperature in selected unit
+6  | Left Set-Point           | `%+03d`                                                          | Temperature in Celsius
+7  | Right Set-Point          | `%+03d`; `000` for single-zone                                   | Temperature in Celsius
+8  | Battery Protection Level | `%1d`                                                            | 1 = Low, 2 = Mid, 3 = High
+9  | Voltage                  | `%03d`                                                           | Voltage in decivolts
+10 | Run mode                 | `%1d`                                                            | 1 = Eco (reduced speed), 2 = Max (full speed)
+
+### Command Opcodes
+
+Except for opcode F2, which has no argument, all observed  command opcodes have a single `%03d` numeric argument
+
+Opcode | Name                 | Argument
+-------|----------------------|---------
+F2     | Reset comms?         | -
+00     | Query?               | ?? (only seen during connect, with the argument `-01`)
+01     | Power                | 0 = Off, 1 = On
+03     | Set Left             | Temperature in Celsius
+04     | Set Protection Level | 1 = Low, 2 = Medium, 3 = High
+05     | Set Right            | Temperature in Celsius
+06     | Set Run Mode         | 1 = Eco, 2 = Max
+07     | Set Unit             | 1 = Celsius, 2 = Farenheit
+
+Opcode 02 was not seen in the commands issued by the Kings Fridge app.
