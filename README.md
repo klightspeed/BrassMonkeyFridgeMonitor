@@ -249,7 +249,20 @@ When connecting to a refrigerator, the Kings Fridge app sends the following comm
 /S00/1/-01
 ```
 
-The fridge takes up to 500ms to send updated readings in response to a command, and any readings before that can have the old settings.
+The fridge then sends a readings notification of the form (apparently triggered by one of these two commands):
+```
+/S00/11/1,1,1,+02,000,+02,000,1,147,2
+```
+
+In hex, these are two writes, followed by a notify:
+```
+2026-12-26 16:35:39.718562  0xfff4  Enable Notify
+2026-12-26 16:35:39.747152  0xfff1  Write   2f 53 46 32 2f 31 0a
+2026-12-26 16:35:39.899362  0xfff1  Write   2f 53 30 30 2f 31 2f 2d 30 31 0a
+2026-12-26 16:35:39.950734  0xfff4  Notify  2f 53 30 30 2f 31 31 2f 31 2c 31 2c 31 2c 2b 30 32 2c 30 30 30 2c 2b 30 32 2c 30 30 30 2c 31 2c 31 34 37 2c 32 0a
+```
+
+The fridge takes up to 500ms to send updated readings in response to a command (except these tow initial commands), and any readings before that can have the old settings.
 
 ### Notify Opcode 00
 
@@ -268,14 +281,18 @@ No | Name                     | Format                                          
 9  | Voltage                  | `%03d`                                                           | Voltage in decivolts
 10 | Run mode                 | `%1d`                                                            | 1 = Eco (reduced speed), 2 = Max (full speed)
 
+The left and right zones are based on the default lid configuration, with the right zone being on the side with the compressor. When in single-zone mode, the right zone temp and set-point return `000`, while the left zone temperature reading appears to come from the right zone temperature sensor.
+
+The refrigerator has a magnetic sensor to detect when the zone divider is inserted.
+
 ### Command Opcodes
 
-Except for opcode F2, which has no argument, all observed  command opcodes have a single `%03d` numeric argument
+Except for opcode F2, which has no argument, all observed command opcodes have a single `%03d` numeric argument
 
 Opcode | Name                 | Argument
 -------|----------------------|---------
-F2     | Reset comms?         | -
-00     | Query?               | ?? (only seen during connect, with the argument `-01`)
+F2     | ??                   | -
+00     | ??                   | ?? (only seen during connect, with the argument `-01`)
 01     | Power                | 0 = Off, 1 = On
 03     | Set Left             | Temperature in Celsius
 04     | Set Protection Level | 1 = Low, 2 = Medium, 3 = High
