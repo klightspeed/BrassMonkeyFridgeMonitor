@@ -15,64 +15,47 @@ import sys
 
 import paho.mqtt.client as mqtt
 
-from fridge import Fridge, FridgeData
+from ble_fridge import FridgeData
+from ble_fridge.runner import run
 
 
-def publish_offline(mqttc: mqtt.Client, addr: str):
-    """Publish online=false to the MQTT broker"""
+class FridgeMQTT:
+    """Class to manage MQTT communication for a fridge"""
 
-    mqttc.publish(f"fridge/{addr}/online", False)
+    previous_data: FridgeData | None = None
+    addr: str
+    mqttc: mqtt.Client
 
+    _offline_timer: asyncio.TimerHandle | None = None
 
-def publish_status(
-    mqttc: mqtt.Client, addr: str, data: FridgeData, previous_data: FridgeData | None
-):
-    """Publish the current fridge status to the MQTT broker"""
+    def __init__(self, addr: str, mqttc: mqtt.Client):
+        self.addr = addr
+        self.mqttc = mqttc
 
-    if previous_data is None:
-        mqttc.publish(f"fridge/{addr}/online", True)
+    def publish_data(self, data: FridgeData):
+        """Publish the current fridge status to the MQTT broker"""
 
-    if previous_data is None or data != previous_data:
-        info = data.to_dict()
+        if self._offline_timer is not None:
+            self._offline_timer.cancel()
+            self._offline_timer = None
 
-        mqttc.publish(f"fridge/{addr}/state", info)
+        if self.previous_data is None:
+            self.mqttc.publish(f"fridge/{self.addr}/online", True)
 
+        if self.previous_data is None or data != self.previous_data:
+            info = data.to_dict()
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
-async def run(
-    addr: str,
-    bind: bool,
-    poll: bool,
-    pollinterval: int,
-    mqttc: mqtt.Client,
-    verbose: bool = False,
-):
-    """Run the write-notify loop"""
-    # pylint: disable=R0801
-    async with Fridge(addr, verbose) as fridge:
-        if bind:
-            await asyncio.wait_for(fridge.bind(), 30)
+            self.mqttc.publish(f"fridge/{self.addr}/state", info)
 
-        try:
-            query_response = await asyncio.wait_for(fridge.query(), 5)
-        except TimeoutError:
-            pass
-        else:
-            publish_status(mqttc, addr, query_response, None)
-            last_status = query_response
+        self.previous_data = data
+        loop = asyncio.get_event_loop()
+        self._offline_timer = loop.call_later(30, self.publish_offline)
 
-        while poll:
-            await asyncio.sleep(pollinterval)
+    def publish_offline(self):
+        """Publish offline status to the MQTT broker"""
 
-            try:
-                await asyncio.wait_for(fridge.query(), 5)
-            except TimeoutError:
-                if last_status is not None:
-                    publish_offline(mqttc, addr)
-                last_status = None
-            else:
-                publish_status(mqttc, addr, query_response, last_status)
-                last_status = query_response
+        self.mqttc.publish(f"fridge/{self.addr}/online", False)
+        self.previous_data = None
 
 
 def main():
@@ -113,6 +96,15 @@ def main():
         default=10,
         help="Poll interval in seconds (default: 10)",
     )
+    parser.add_argument(
+        "-f",
+        "--fridge-type",
+        type=str,
+        default="autodetect",
+        help="Fridge type: autodetect (default), alpicool/brassmonkey, or iceco/kings",
+        metavar="TYPE",
+        choices=["autodetect", "alpicool", "brassmonkey", "iceco", "kings"],
+    )
     host_group = parser.add_mutually_exclusive_group(required=True)
     host_group.add_argument(
         "-h", "--mqtt-host", type=str, help="MQTT host name / ip address"
@@ -144,17 +136,25 @@ def main():
     mqttc.connect(mqtt_host, args.mqtt_port, 60)
 
     mqttc.loop_start()
+    fridge_mqtt = FridgeMQTT(args.address, mqttc)
 
     try:
         asyncio.run(
             run(
-                args.address, args.bind, args.loop, args.pollinterval, mqttc, args.verbose
+                args.address,
+                args.bind,
+                args.loop,
+                args.pollinterval,
+                args.verbose,
+                fridge_mqtt.publish_data,
+                args.fridge_type,
+                fridge_mqtt.publish_offline,
             )
         )
     except KeyboardInterrupt:
         sys.stderr.write("Exiting\n")
     finally:
-        publish_offline(mqttc, args.address)
+        fridge_mqtt.publish_offline()
         mqttc.loop_stop()
 
 
