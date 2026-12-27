@@ -262,24 +262,30 @@ In hex, these are two writes, followed by a notify:
 2026-12-26 16:35:39.950734  0xfff4  Notify  2f 53 30 30 2f 31 31 2f 31 2c 31 2c 31 2c 2b 30 32 2c 30 30 30 2c 2b 30 32 2c 30 30 30 2c 31 2c 31 34 37 2c 32 0a
 ```
 
-The fridge takes up to 500ms to send updated readings in response to a command (except these tow initial commands), and any readings before that can have the old settings.
+The `/SF2/1` command appears to be a filler command to ensure any partially-formed command in a serial buffer is invalidated.
+
+Only the first valid command in a packet is executed, and commands may not be processed if they span multiple packets.
+
+Commands are not processed if they do not end with a newline.
+
+The fridge takes up to 500ms to apply the requested change in response to a command, and any readings before that can have the old settings.
 
 ### Notify Opcode 00
 
 Opcode 00 is used by notifications for readings.
 
-No | Name                     | Format                                                           | Description
----|--------------------------|------------------------------------------------------------------|------------
-1  | Zones                    | `%1d`                                                            | 1 = single-zone (separator out), 2 = dual-zone (separator in)
-2  | Power                    | `%1d`                                                            | 0 = Off, 1 = On
-3  | Unit                     | `%1d`                                                            | 1 = Celsius, 2 = Farenheit
-4  | Left Temp                | `%+03d` for Celsius; `%03d` for Farenheit                        | Temperature in selected unit
-5  | Right Temp               | `%+03d` for Celsius; `%03d` for Farenheit; `000` for single-zone | Temperature in selected unit
-6  | Left Set-Point           | `%+03d`                                                          | Temperature in Celsius
-7  | Right Set-Point          | `%+03d`; `000` for single-zone                                   | Temperature in Celsius
-8  | Battery Protection Level | `%1d`                                                            | 1 = Low, 2 = Mid, 3 = High
-9  | Voltage                  | `%03d`                                                           | Voltage in decivolts
-10 | Run mode                 | `%1d`                                                            | 1 = Eco (reduced speed), 2 = Max (full speed)
+No | Name                     | Format                                                            | Description
+---|--------------------------|-------------------------------------------------------------------|------------
+1  | Zones                    | `%1d`                                                             | 1 = single-zone (separator out), 2 = dual-zone (separator in)
+2  | Power                    | `%1d`                                                             | 0 = Off, 1 = On
+3  | Unit                     | `%1d`                                                             | 1 = Celsius, 2 = Fahrenheit
+4  | Left Temp                | `%+03d` for Celsius; `%03d` for Fahrenheit                        | Temperature in selected unit
+5  | Right Temp               | `%+03d` for Celsius; `%03d` for Fahrenheit; `000` for single-zone | Temperature in selected unit
+6  | Left Set-Point           | `%+03d`                                                           | Temperature in Celsius
+7  | Right Set-Point          | `%+03d`; `000` for single-zone                                    | Temperature in Celsius
+8  | Battery Protection Level | `%1d`                                                             | 1 = Low, 2 = Mid, 3 = High
+9  | Voltage                  | `%03d`                                                            | Voltage in decivolts
+10 | Run mode                 | `%1d`                                                             | 1 = Eco (reduced speed), 2 = Max (full speed)
 
 The left and right zones are based on the default lid configuration, with the right zone being on the side with the compressor. When in single-zone mode, the right zone temp and set-point return `000`, while the left zone temperature reading appears to come from the right zone temperature sensor.
 
@@ -291,13 +297,12 @@ Except for opcode F2, which has no argument, all observed command opcodes have a
 
 Opcode | Name                 | Argument
 -------|----------------------|---------
-F2     | ??                   | -
-00     | ??                   | ?? (only seen during connect, with the argument `-01`)
+00     | Send last status     | -1
 01     | Power                | 0 = Off, 1 = On
 03     | Set Left             | Temperature in Celsius
 04     | Set Protection Level | 1 = Low, 2 = Medium, 3 = High
 05     | Set Right            | Temperature in Celsius
 06     | Set Run Mode         | 1 = Eco, 2 = Max
-07     | Set Unit             | 1 = Celsius, 2 = Farenheit
+07     | Set Unit             | 1 = Celsius, 2 = Fahrenheit
 
 Opcode 02 was not seen in the commands issued by the Kings Fridge app.
