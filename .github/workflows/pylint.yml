@@ -35,12 +35,12 @@ jobs:
 
     - name: Check with black
       run: |
-        black --check $(git ls-files '*.py')
+        black --check .
 
     - name: Check with ruff
       run: |
-        ruff check $(git ls-files '*.py')
+        ruff check .
 
     - name: Lint with pylint
       run: |
-        pylint --msg-template="::{severity} file={path},line={line},col={column},title={symbol} ({msg_id})::{msg}" $(git ls-files '*.py')
+        pylint --output-format=github .
