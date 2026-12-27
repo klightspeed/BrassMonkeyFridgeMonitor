@@ -18,3 +18,6 @@ target-version = ['py39', 'py310', 'py311', 'py312', 'py313', 'py314']
 [tool.pylint.design]
 max-args = 10
 max-positional-arguments = 10
+
+[tool.pylint.similarities]
+min-similarity-lines = 20
