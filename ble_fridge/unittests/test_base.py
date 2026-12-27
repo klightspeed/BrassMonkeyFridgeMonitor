@@ -1,3 +1,5 @@
+"""Unit tests for the BLE fridge base module."""
+
 from __future__ import annotations
 
 import inspect
@@ -5,7 +7,7 @@ import struct
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Callable
 from unittest.mock import AsyncMock, MagicMock, PropertyMock
 
@@ -18,7 +20,7 @@ from bleak.backends.service import (
 )
 from bleak.uuids import normalize_uuid_str
 
-from ..fridge_base import FridgeConnectionSettings
+from ..fridge_base import FridgeConnectionSettings, FridgeData
 
 UUID_GENERIC_ACCESS_PROFILE_SERVICE = normalize_uuid_str("1800")
 UUID_GATT_DECL_CHARACTERISTIC = normalize_uuid_str("2803")
@@ -38,7 +40,9 @@ UUID_PNP_ID_CHARACTERISTIC = normalize_uuid_str("2a50")
 
 
 @dataclass
-class MockPnpID:
+class MockPnpId:
+    """Mock Bluetooth PnP ID structure."""
+
     vendor_id_source: int = 1
     vendor_id: int = 2
     product_id: int = 3
@@ -47,6 +51,8 @@ class MockPnpID:
 
 @dataclass
 class MockDeviceInformation:
+    """Mock Bluetooth device information structure."""
+
     manufacturer_name: str = "Mock Manufacturer"
     model_number: str = "Mock Model"
     serial_number: str = "Mock Serial"
@@ -54,24 +60,30 @@ class MockDeviceInformation:
     firmware_revision: str = "Mock Firmware"
     software_revision: str = "Mock Software"
     regulatory_certification_data_list: str = "Mock Regulatory Data"
-    pnp_id: MockPnpID
+    pnp_id: MockPnpId
 
-    def get_characteristic_value(self, uuid: str) -> bytes | None:
-        if uuid == UUID_MANUFACTURER_NAME_CHARACTERISTIC:
+    def get_characteristic_value(self, char_uuid: str) -> bytes | None:
+        """Retrieve the value of the specified characteristic as bytes.
+
+        :param char_uuid: The UUID of the characteristic to retrieve.
+        :return: The characteristic value as bytes, or None if not found.
+        """
+
+        if char_uuid == UUID_MANUFACTURER_NAME_CHARACTERISTIC:
             return self.manufacturer_name.encode("utf-8")
-        if uuid == UUID_MODEL_NUMBER_CHARACTERISTIC:
+        if char_uuid == UUID_MODEL_NUMBER_CHARACTERISTIC:
             return self.model_number.encode("utf-8")
-        if uuid == UUID_SERIAL_NUMBER_CHARACTERISTIC:
+        if char_uuid == UUID_SERIAL_NUMBER_CHARACTERISTIC:
             return self.serial_number.encode("utf-8")
-        if uuid == UUID_HARDWARE_REVISION_CHARACTERISTIC:
+        if char_uuid == UUID_HARDWARE_REVISION_CHARACTERISTIC:
             return self.hardware_revision.encode("utf-8")
-        if uuid == UUID_FIRMWARE_REVISION_CHARACTERISTIC:
+        if char_uuid == UUID_FIRMWARE_REVISION_CHARACTERISTIC:
             return self.firmware_revision.encode("utf-8")
-        if uuid == UUID_SOFTWARE_REVISION_CHARACTERISTIC:
+        if char_uuid == UUID_SOFTWARE_REVISION_CHARACTERISTIC:
             return self.software_revision.encode("utf-8")
-        if uuid == UUID_REGULATORY_CERTIFICATION_DATA_LIST_CHARACTERISTIC:
+        if char_uuid == UUID_REGULATORY_CERTIFICATION_DATA_LIST_CHARACTERISTIC:
             return self.regulatory_certification_data_list.encode("utf-8")
-        if uuid == UUID_PNP_ID_CHARACTERISTIC:
+        if char_uuid == UUID_PNP_ID_CHARACTERISTIC:
             return struct.pack(
                 "<BHHH",
                 self.pnp_id.vendor_id_source,
@@ -83,8 +95,63 @@ class MockDeviceInformation:
 
 
 class MockFridgeService(ABC):
+    """Abstract base class for mock fridge services."""
+
+    _fridge_data: FridgeData
+
+    def __init__(self, fridge_data: FridgeData) -> None:
+        self._fridge_data = fridge_data
+
     @abstractmethod
-    async def write(self, characteristic: BleakGATTCharacteristic, data: bytes) -> None:
+    def assert_fridge_data_valid(self, new_fridge_data: FridgeData) -> None:
+        """Assert that the provided fridge data is valid.
+
+        :param new_fridge_data: The new fridge data to validate.
+        :raises NotImplementedError: If the method is not implemented.
+        """
+        raise NotImplementedError()
+
+    async def update_fridge_data(self, **kwargs) -> None:
+        """Update the fridge data with the provided keyword arguments."""
+        assert self._fridge_data is not None
+        assert self._fridge_data.unit1 is not None
+        assert self._fridge_data.unit2 is not None
+
+        current_data = asdict(self._fridge_data)
+        current_unit1_data = asdict(self._fridge_data.unit1)
+        current_unit2_data = asdict(self._fridge_data.unit2)
+        del current_data["unit1"]
+        del current_data["unit2"]
+
+        current_data.update({"unit1_" + k: v for k, v in current_unit1_data.items()})
+        current_data.update({"unit2_" + k: v for k, v in current_unit2_data.items()})
+
+        updates = {}
+        unit1_updates = {}
+        unit2_updates = {}
+
+        for key, val in kwargs.items():
+            if val is not None:
+                if key.startswith("unit1"):
+                    unit1_updates[key[len("unit1_") :]] = val
+                elif key.startswith("unit2"):
+                    unit2_updates[key[len("unit2_") :]] = val
+                else:
+                    updates[key] = val
+
+        new_fridge_data = replace(
+            self._fridge_data,
+            **updates,
+            unit1=replace(self._fridge_data.unit1, **unit1_updates),
+            unit2=replace(self._fridge_data.unit2, **unit2_updates),
+        )
+
+        self.assert_fridge_data_valid(new_fridge_data)
+
+        self._fridge_data = new_fridge_data
+
+    @abstractmethod
+    async def write(self, characteristic: BleakGATTCharacteristic, pkt: bytes) -> None:
         """
         Write data to the specified characteristic.
 
@@ -137,6 +204,7 @@ def create_mock_gatt_services(
     ) = None,
     fridge_service_mock: MockFridgeService | None = None,
 ) -> BleakGATTServiceCollection:
+    """Create mock GATT services for the fridge client."""
     services = BleakGATTServiceCollection()
 
     # Alpicool / Brass Monkey:
@@ -144,11 +212,14 @@ def create_mock_gatt_services(
     #   - Handle 2: GATT Characteristic Declaration: Device Name Characteristic (Read/Write)
     #     - Handle 3: Value: Device Name Characteristic
     # - Handle 4: Alpicool Fridge Service [0x1234]
-    #   - Handle 5: GATT Characteristic Declaration: Alpicool Fridge TxD Characteristic [0x1235] (Write/Write Without Response)
+    #   - Handle 5: GATT Characteristic Declaration:
+    #               Alpicool Fridge TxD Characteristic [0x1235] (Write/Write Without Response)
     #     - Handle 6: Value: Alpicool Fridge TxD Characteristic
-    #   - Handle 7: GATT Characteristic Declaration: Alpicool Fridge RxD Characteristic [0x1236] (Read/Notify)
+    #   - Handle 7: GATT Characteristic Declaration:
+    #               Alpicool Fridge RxD Characteristic [0x1236] (Read/Notify)
     #     - Handle 8: Value: Alpicool Fridge RxD Characteristic
-    #     - Handle 9: Client Characteristic Configuration Descriptor: Alpicool Fridge RxD Characteristic
+    #     - Handle 9: Client Characteristic Configuration Descriptor:
+    #       Alpicool Fridge RxD Characteristic
     #
     # ICECO / Kings:
     # - Handle 1: Generic Access Profile Service
@@ -171,16 +242,20 @@ def create_mock_gatt_services(
     #     - Handle 20: Value: Firmware Revision Characteristic
     #   - Handle 21: GATT Characteristic Declaration: Software Revision Characteristic (Read)
     #     - Handle 22: Value: Software Revision Characteristic
-    #   - Handle 23: GATT Characteristic Declaration: Regulatory Certification Data List Characteristic (Read)
+    #   - Handle 23: GATT Characteristic Declaration:
+    #                Regulatory Certification Data List Characteristic (Read)
     #     - Handle 24: Value: Regulatory Certification Data List Characteristic
     #   - Handle 25: GATT Characteristic Declaration: PnP ID Characteristic (Read)
     #     - Handle 26: Value: PnP ID Characteristic
     #  - Handle 64: Vendor Specific Service [0xfff0]
-    #   - Handle 65: GATT Characteristic Declaration: Vendor Specific TxD Characteristic [0xfff1] (Write/Write Without Response)
+    #   - Handle 65: GATT Characteristic Declaration:
+    #                Vendor Specific TxD Characteristic [0xfff1] (Write/Write Without Response)
     #     - Handle 66: Value: Vendor Specific TxD Characteristic
-    #   - Handle 67: GATT Characteristic Declaration: Vendor Specific RxD Characteristic [0xfff4] (Read/Notify)
+    #   - Handle 67: GATT Characteristic Declaration:
+    #                Vendor Specific RxD Characteristic [0xfff4] (Read/Notify)
     #     - Handle 68: Value: Vendor Specific RxD Characteristic
-    #     - Handle 69: Client Characteristic Configuration Descriptor: Vendor Specific RxD Characteristic
+    #     - Handle 69: Client Characteristic Configuration Descriptor:
+    #                  Vendor Specific RxD Characteristic
     access_service = BleakGATTService(None, 1, UUID_GENERIC_ACCESS_PROFILE_SERVICE)
     services.add_service(access_service)
     services.add_characteristic(
@@ -277,6 +352,14 @@ def create_mock_gatt_services(
 async def read_gatt_characteristic(
     client: BleakClient, char_specifier: BleakGATTCharacteristic | int | str | uuid.UUID
 ) -> bytes:
+    """Simulate reading a GATT characteristic from the device.
+
+    :param client: The Bleak client to read from.
+    :param char_specifier: The characteristic to read, specified as a BleakGATTCharacteristic,
+                           handle, UUID string, or UUID object.
+    :return: The bytes read from the characteristic.
+    """
+
     if not client.is_connected:
         raise BleakError("Not connected")
 
@@ -322,6 +405,14 @@ async def write_gatt_characteristic(
     char_specifier: BleakGATTCharacteristic | int | str | uuid.UUID,
     value: bytes,
 ) -> None:
+    """Simulate writing a GATT characteristic to the device.
+
+    :param client: The Bleak client to write to.
+    :param char_specifier: The characteristic to write, specified as a BleakGATTCharacteristic,
+                           handle, UUID string, or UUID object.
+    :param value: The bytes to write to the characteristic.
+    """
+
     if not client.is_connected:
         raise BleakError("Not connected")
 
@@ -369,6 +460,14 @@ async def start_notify(
     char_specifier: BleakGATTCharacteristic | int | str | uuid.UUID,
     callback: Callable[[BleakGATTCharacteristic, bytes], None | Awaitable[None]],
 ) -> None:
+    """Simulate starting notifications for a GATT characteristic.
+
+    :param client: The Bleak client to start notifications on.
+    :param char_specifier: The characteristic to start notifications for, specified as
+                           a BleakGATTCharacteristic, handle, UUID string, or UUID object.
+    :param callback: The callback to invoke when notifications are received.
+    """
+
     if not client.is_connected:
         raise BleakError("Not connected")
 
@@ -408,6 +507,13 @@ async def stop_notify(
     client: BleakClient,
     char_specifier: BleakGATTCharacteristic | int | str | uuid.UUID,
 ) -> None:
+    """Simulate stopping notifications for a GATT characteristic.
+
+    :param client: The Bleak client to stop notifications on.
+    :param char_specifier: The characteristic to stop notifications for, specified as
+                           a BleakGATTCharacteristic, handle, UUID string, or UUID object.
+    """
+
     if not client.is_connected:
         raise BleakError("Not connected")
 
@@ -453,16 +559,28 @@ def create_mock_bleak_client(
         Callable[[BleakGATTServiceCollection, int], None] | None
     ) = None,
     fridge_service_mock: MockFridgeService | None = None,
-):
+) -> BleakClient:
+    """Create a mock Bleak client for testing.
+
+    :param ble_device_or_address: The BLE device or its address.
+    :param settings: The fridge connection settings.
+    :param device_name: The name of the device.
+    :param device_information: Optional mock device information.
+    :param device_name_only: Whether to use only the device name.
+    :param config_extra_services: Optional callable to configure extra GATT services.
+    :param fridge_service_mock: Optional mock fridge service.
+    :return: A mock Bleak client.
+    """
+
     client = MagicMock(spec=BleakClient)
-    client._address = (
+    client.m_address = (
         ble_device_or_address
         if isinstance(ble_device_or_address, str)
         else ble_device_or_address.address
     )
-    client._name = device_name
-    client._is_connected = False
-    client._services = create_mock_gatt_services(
+    client.m_name = device_name
+    client.m_is_connected = False
+    client.m_services = create_mock_gatt_services(
         settings,
         device_name=device_name,
         device_name_only=device_name_only,
@@ -472,10 +590,10 @@ def create_mock_bleak_client(
     )
 
     async def mock_connect():
-        client._is_connected = True
+        client.m_is_connected = True
 
     async def mock_disconnect():
-        client._is_connected = False
+        client.m_is_connected = False
 
     async def mock_read_gatt_characteristic(
         char_specifier: BleakGATTCharacteristic | int | str | uuid.UUID,
@@ -498,10 +616,10 @@ def create_mock_bleak_client(
     ) -> None:
         await stop_notify(client, char_specifier)
 
-    client.services = PropertyMock(side_effect=lambda: client._services)
-    client.address = PropertyMock(side_effect=lambda: client._address)
-    client.name = PropertyMock(side_effect=lambda: client._name)
-    client.is_connected = PropertyMock(side_effect=lambda: client._is_connected)
+    client.services = PropertyMock(side_effect=lambda: client.m_services)
+    client.address = PropertyMock(side_effect=lambda: client.m_address)
+    client.name = PropertyMock(side_effect=lambda: client.m_name)
+    client.is_connected = PropertyMock(side_effect=lambda: client.m_is_connected)
     client.connect = AsyncMock(side_effect=mock_connect)
     client.disconnect = AsyncMock(side_effect=mock_disconnect)
     client.read_gatt_char = AsyncMock(side_effect=mock_read_gatt_characteristic)

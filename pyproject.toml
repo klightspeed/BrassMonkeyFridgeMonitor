@@ -16,9 +16,18 @@ required-environments = [
 line-length = 90
 target-version = ['py39', 'py310', 'py311', 'py312', 'py313', 'py314']
 
+[tool.pylint.main]
+ignore = [
+    "lib",
+    "Lib"
+]
+
 [tool.pylint.design]
 max-args = 10
 max-positional-arguments = 10
+max-attributes = 10
+max-locals = 25
+max-returns = 10
 
 [tool.pylint.similarities]
 min-similarity-lines = 20

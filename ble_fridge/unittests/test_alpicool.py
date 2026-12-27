@@ -1,35 +1,47 @@
+"""Unit tests for the Alpicool fridge module."""
+
 from __future__ import annotations
 
 import asyncio
 import math
 import struct
 from collections.abc import Awaitable
-from dataclasses import asdict, replace
 from typing import Callable
 
 from bleak.backends.characteristic import BleakGATTCharacteristic
 
-from .. import alpicool, fridge_base
-from ..alpicool import AlpicoolFridgeCommand, AlpicoolFridgeData, AlpicoolFridgeUnitData
+from ..alpicool import (
+    ALPICOOL_COMMAND_UUID16,
+    ALPICOOL_COMMAND_UUID128,
+    ALPICOOL_NOTIFY_UUID16,
+    ALPICOOL_NOTIFY_UUID128,
+    ALPICOOL_SERVICE_UUID16,
+    ALPICOOL_SERVICE_UUID128,
+    AlpicoolFridgeCommand,
+    AlpicoolFridgeData,
+    AlpicoolFridgeUnitData,
+)
 from ..fridge_base import (
     FridgeBatterySaver,
     FridgeConnectionSettings,
     FridgeRunMode,
     FridgeTemperatureUnit,
 )
-from .test_base import create_mock_bleak_client
+from .test_base import MockFridgeService, create_mock_bleak_client
 
 fridge_settings = FridgeConnectionSettings(
-    service_uuid16=alpicool.SERVICE_UUID16,
-    service_uuid128=alpicool.SERVICE_UUID128,
-    command_uuid16=alpicool.COMMAND_UUID16,
-    command_uuid128=alpicool.COMMAND_UUID128,
-    notify_uuid16=alpicool.NOTIFY_UUID16,
-    notify_uuid128=alpicool.NOTIFY_UUID128,
+    service_uuid16=ALPICOOL_SERVICE_UUID16,
+    service_uuid128=ALPICOOL_SERVICE_UUID128,
+    command_uuid16=ALPICOOL_COMMAND_UUID16,
+    command_uuid128=ALPICOOL_COMMAND_UUID128,
+    notify_uuid16=ALPICOOL_NOTIFY_UUID16,
+    notify_uuid128=ALPICOOL_NOTIFY_UUID128,
 )
 
 
-class MockAlpicoolFridgeService(fridge_base.MockFridgeService):
+class MockAlpicoolFridgeService(MockFridgeService):
+    """Mock Alpicool fridge service for unit testing."""
+
     _notify_characteristic: BleakGATTCharacteristic | None = None
     _notify_callback: (
         Callable[[BleakGATTCharacteristic, bytes], None | Awaitable[None]] | None
@@ -40,24 +52,15 @@ class MockAlpicoolFridgeService(fridge_base.MockFridgeService):
     _awaiting_bind: bool = False
 
     def __init__(self, is_dual_zone: bool) -> None:
-        self._fridge_data = AlpicoolFridgeData(
-            powered_on=True,
-            controls_locked=False,
-            temperature_unit=FridgeTemperatureUnit.Celsius,
-            min_selectable_temperature=-20,
-            max_selectable_temperature=20,
-            unit1=AlpicoolFridgeUnitData(
-                current_temperature=2,
-                target_temperature=2,
-                temperature_correction_hot=0,
-                temperature_correction_mid=0,
-                temperature_correction_cold=0,
-                temperature_correction_halt=0,
-                hysteresis=2,
-                off=False,
-            ),
-            unit2=(
-                AlpicoolFridgeUnitData(
+        self._notify_semaphore = asyncio.Semaphore(1)
+        super().__init__(
+            AlpicoolFridgeData(
+                powered_on=True,
+                controls_locked=False,
+                temperature_unit=FridgeTemperatureUnit.Celsius,
+                min_selectable_temperature=-20,
+                max_selectable_temperature=20,
+                unit1=AlpicoolFridgeUnitData(
                     current_temperature=2,
                     target_temperature=2,
                     temperature_correction_hot=0,
@@ -65,87 +68,73 @@ class MockAlpicoolFridgeService(fridge_base.MockFridgeService):
                     temperature_correction_cold=0,
                     temperature_correction_halt=0,
                     hysteresis=2,
-                    off=True,
-                )
-                if is_dual_zone
-                else None
-            ),
-            battery_saver=FridgeBatterySaver.Low,
-            battery_voltage=12.6,
-            battery_charge_percent=100,
-            running_status=0,
-            run_mode=FridgeRunMode.Max,
-            start_delay=0,
+                    off=False,
+                ),
+                unit2=(
+                    AlpicoolFridgeUnitData(
+                        current_temperature=2,
+                        target_temperature=2,
+                        temperature_correction_hot=0,
+                        temperature_correction_mid=0,
+                        temperature_correction_cold=0,
+                        temperature_correction_halt=0,
+                        hysteresis=2,
+                        off=True,
+                    )
+                    if is_dual_zone
+                    else None
+                ),
+                battery_saver=FridgeBatterySaver.Low,
+                battery_voltage=12.6,
+                battery_charge_percent=100,
+                running_status=0,
+                run_mode=FridgeRunMode.Max,
+                start_delay=0,
+            )
         )
-        self._notify_semaphore = asyncio.Semaphore(0)
+
+    def assert_fridge_data_valid(self, new_fridge_data: AlpicoolFridgeData) -> None:
+        """
+        Assert that the fridge data is valid.
+        """
+        assert new_fridge_data is not None
+        assert isinstance(new_fridge_data, AlpicoolFridgeData)
+        assert new_fridge_data.unit1 is not None
+        assert isinstance(new_fridge_data.unit1, AlpicoolFridgeUnitData)
+        assert isinstance(new_fridge_data.temperature_unit, FridgeTemperatureUnit)
+        assert isinstance(new_fridge_data.unit1.current_temperature, int)
+        assert isinstance(new_fridge_data.unit1.target_temperature, int)
+        assert isinstance(new_fridge_data.unit1.temperature_correction_hot, int)
+        assert isinstance(new_fridge_data.unit1.temperature_correction_mid, int)
+        assert isinstance(new_fridge_data.unit1.temperature_correction_cold, int)
+        assert isinstance(new_fridge_data.unit1.temperature_correction_halt, int)
+        assert isinstance(new_fridge_data.unit1.hysteresis, int)
+        assert isinstance(new_fridge_data.unit1.off, bool)
+        assert isinstance(new_fridge_data.powered_on, bool)
+        assert isinstance(new_fridge_data.battery_saver, FridgeBatterySaver)
+        assert isinstance(new_fridge_data.battery_voltage, (int, float))
+        assert isinstance(new_fridge_data.run_mode, FridgeRunMode)
+        assert isinstance(new_fridge_data.start_delay, int)
+
+        if self._fridge_data.unit2 is not None:
+            assert new_fridge_data.unit2 is not None
+            assert isinstance(new_fridge_data.unit2, AlpicoolFridgeUnitData)
+            assert isinstance(new_fridge_data.unit2.current_temperature, int)
+            assert isinstance(new_fridge_data.unit2.target_temperature, int)
+            assert isinstance(new_fridge_data.unit2.temperature_correction_hot, int)
+            assert isinstance(new_fridge_data.unit2.temperature_correction_mid, int)
+            assert isinstance(new_fridge_data.unit2.temperature_correction_cold, int)
+            assert isinstance(new_fridge_data.unit2.temperature_correction_halt, int)
+            assert isinstance(new_fridge_data.unit2.hysteresis, int)
+            assert isinstance(new_fridge_data.unit2.off, bool)
 
     async def update_fridge_data(self, **kwargs) -> None:
+        """Update the fridge data with the provided keyword arguments."""
         async with self._notify_semaphore:
-            assert self._fridge_data is not None
-            assert self._fridge_data.unit1 is not None
-            assert self._fridge_data.unit2 is not None
-
-            current_data = asdict(self._fridge_data)
-            current_unit1_data = asdict(self._fridge_data.unit1)
-            current_unit2_data = asdict(self._fridge_data.unit2)
-            del current_data["unit1"]
-            del current_data["unit2"]
-
-            current_data.update({"unit1_" + k: v for k, v in current_unit1_data.items()})
-            current_data.update({"unit2_" + k: v for k, v in current_unit2_data.items()})
-
-            updates = {}
-            unit1_updates = {}
-            unit2_updates = {}
-
-            for key, val in kwargs.items():
-                if val is not None:
-                    if key.startswith("unit1"):
-                        unit1_updates[key[len("unit1_") :]] = val
-                    elif key.startswith("unit2"):
-                        unit2_updates[key[len("unit2_") :]] = val
-                    else:
-                        updates[key] = val
-
-            new_fridge_data = replace(
-                self._fridge_data,
-                **updates,
-                unit1=replace(self._fridge_data.unit1, **unit1_updates),
-                unit2=replace(self._fridge_data.unit2, **unit2_updates),
-            )
-
-            assert new_fridge_data.unit1 is not None
-            assert isinstance(new_fridge_data.unit1, AlpicoolFridgeUnitData)
-            assert isinstance(new_fridge_data.temperature_unit, FridgeTemperatureUnit)
-            assert isinstance(new_fridge_data.unit1.current_temperature, int)
-            assert isinstance(new_fridge_data.unit1.target_temperature, int)
-            assert isinstance(new_fridge_data.unit1.temperature_correction_hot, int)
-            assert isinstance(new_fridge_data.unit1.temperature_correction_mid, int)
-            assert isinstance(new_fridge_data.unit1.temperature_correction_cold, int)
-            assert isinstance(new_fridge_data.unit1.temperature_correction_halt, int)
-            assert isinstance(new_fridge_data.unit1.hysteresis, int)
-            assert isinstance(new_fridge_data.unit1.off, bool)
-            assert isinstance(new_fridge_data.powered_on, bool)
-            assert isinstance(new_fridge_data.battery_saver, FridgeBatterySaver)
-            assert isinstance(new_fridge_data.voltage, (int, float))
-            assert isinstance(new_fridge_data.run_mode, FridgeRunMode)
-            assert isinstance(new_fridge_data.start_delay, int)
-
-            if self._fridge_data.unit2 is not None:
-                assert new_fridge_data.unit2 is not None
-                assert isinstance(new_fridge_data.unit2, AlpicoolFridgeUnitData)
-                assert isinstance(new_fridge_data.unit2.current_temperature, int)
-                assert isinstance(new_fridge_data.unit2.target_temperature, int)
-                assert isinstance(new_fridge_data.unit2.temperature_correction_hot, int)
-                assert isinstance(new_fridge_data.unit2.temperature_correction_mid, int)
-                assert isinstance(new_fridge_data.unit2.temperature_correction_cold, int)
-                assert isinstance(new_fridge_data.unit2.temperature_correction_halt, int)
-                assert isinstance(new_fridge_data.unit2.hysteresis, int)
-                assert isinstance(new_fridge_data.unit2.off, bool)
-
-            self._fridge_data = new_fridge_data
+            await super().update_fridge_data(**kwargs)
 
     async def acknowledge_bind(self) -> None:
+        """Simulate acknowledging the bind."""
         async with self._notify_semaphore:
             if self._awaiting_bind:
                 self._awaiting_bind = False
@@ -230,7 +219,28 @@ class MockAlpicoolFridgeService(fridge_base.MockFridgeService):
         return data[3:-2]
 
     async def _process_bind(self) -> None:
+        """Simulate processing a bind command."""
         self._awaiting_bind = True
+
+    async def _process_query(self) -> None:
+        """Simulate processing a query command."""
+        raise NotImplementedError("Query command processing not implemented")
+
+    async def _process_set(self, data: bytes) -> None:
+        """Simulate processing a set command."""
+        raise NotImplementedError("Set command processing not implemented")
+
+    async def _process_reset(self) -> None:
+        """Simulate processing a reset command."""
+        raise NotImplementedError("Reset command processing not implemented")
+
+    async def _process_set_unit1_target_temperature(self, temperature: int) -> None:
+        """Simulate setting the target temperature for unit 1."""
+        raise NotImplementedError("Set unit 1 target temperature not implemented")
+
+    async def _process_set_unit2_target_temperature(self, temperature: int) -> None:
+        """Simulate setting the target temperature for unit 2."""
+        raise NotImplementedError("Set unit 2 target temperature not implemented")
 
     async def write(self, characteristic: BleakGATTCharacteristic, pkt: bytes) -> None:
         """
@@ -311,10 +321,13 @@ class MockAlpicoolFridgeService(fridge_base.MockFridgeService):
         return b""
 
 
-def create_mock_alpicool_client():
+def create_mock_alpicool_client(is_dual_zone: bool):
+    """Create a mock Alpicool client."""
     return create_mock_bleak_client(
         ble_device_or_address="12:34:56:78:9A:BC",
         settings=fridge_settings,
         device_name="WT-0001",
-        fridge_service_mock=MockAlpicoolFridgeService(),
+        fridge_service_mock=MockAlpicoolFridgeService(
+            is_dual_zone=is_dual_zone,
+        ),
     )

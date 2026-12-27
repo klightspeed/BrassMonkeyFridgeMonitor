@@ -27,12 +27,12 @@ from .fridge_base import (
 logger = logging.getLogger(__name__)
 
 
-SERVICE_UUID16 = "1234"
-SERVICE_UUID128 = "00001234-0000-1000-8000-00805f9b34fb"
-COMMAND_UUID16 = "1235"
-COMMAND_UUID128 = "00001235-0000-1000-8000-00805f9b34fb"
-NOTIFY_UUID16 = "1236"
-NOTIFY_UUID128 = "00001236-0000-1000-8000-00805f9b34fb"
+ALPICOOL_SERVICE_UUID16 = "1234"
+ALPICOOL_SERVICE_UUID128 = "00001234-0000-1000-8000-00805f9b34fb"
+ALPICOOL_COMMAND_UUID16 = "1235"
+ALPICOOL_COMMAND_UUID128 = "00001235-0000-1000-8000-00805f9b34fb"
+ALPICOOL_NOTIFY_UUID16 = "1236"
+ALPICOOL_NOTIFY_UUID128 = "00001236-0000-1000-8000-00805f9b34fb"
 
 
 temp_unit_map = {0: FridgeTemperatureUnit.Celsius, 1: FridgeTemperatureUnit.Fahrenheit}
@@ -342,12 +342,12 @@ class AlpicoolFridge(Fridge):
     # pylint: disable=too-many-instance-attributes
 
     settings: FridgeConnectionSettings = FridgeConnectionSettings(
-        service_uuid16=SERVICE_UUID16,
-        service_uuid128=SERVICE_UUID128,
-        command_uuid16=COMMAND_UUID16,
-        command_uuid128=COMMAND_UUID128,
-        notify_uuid16=NOTIFY_UUID16,
-        notify_uuid128=NOTIFY_UUID128,
+        service_uuid16=ALPICOOL_SERVICE_UUID16,
+        service_uuid128=ALPICOOL_SERVICE_UUID128,
+        command_uuid16=ALPICOOL_COMMAND_UUID16,
+        command_uuid128=ALPICOOL_COMMAND_UUID128,
+        notify_uuid16=ALPICOOL_NOTIFY_UUID16,
+        notify_uuid128=ALPICOOL_NOTIFY_UUID128,
     )
 
     _bind_result_future: Future[int] | None = None

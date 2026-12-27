@@ -21,12 +21,12 @@ from .fridge_base import (
     FridgeUnitData,
 )
 
-SERVICE_UUID16 = "fff0"
-SERVICE_UUID128 = "0000fff0-0000-1000-8000-00805f9b34fb"
-COMMAND_UUID16 = "fff1"
-COMMAND_UUID128 = "0000fff1-0000-1000-8000-00805f9b34fb"
-NOTIFY_UUID16 = "fff4"
-NOTIFY_UUID128 = "0000fff4-0000-1000-8000-00805f9b34fb"
+ICECO_SERVICE_UUID16 = "fff0"
+ICECO_SERVICE_UUID128 = "0000fff0-0000-1000-8000-00805f9b34fb"
+ICECO_COMMAND_UUID16 = "fff1"
+ICECO_COMMAND_UUID128 = "0000fff1-0000-1000-8000-00805f9b34fb"
+ICECO_NOTIFY_UUID16 = "fff4"
+ICECO_NOTIFY_UUID128 = "0000fff4-0000-1000-8000-00805f9b34fb"
 MANUFACTURER_UUID128 = "00002a29-0000-1000-8000-00805f9b34fb"
 
 logger = logging.getLogger(__name__)
@@ -52,12 +52,12 @@ class IcecoFridge(Fridge):
     # pylint: disable=too-many-instance-attributes
 
     settings: FridgeConnectionSettings = FridgeConnectionSettings(
-        service_uuid16=SERVICE_UUID16,
-        service_uuid128=SERVICE_UUID128,
-        command_uuid16=COMMAND_UUID16,
-        command_uuid128=COMMAND_UUID128,
-        notify_uuid16=NOTIFY_UUID16,
-        notify_uuid128=NOTIFY_UUID128,
+        service_uuid16=ICECO_SERVICE_UUID16,
+        service_uuid128=ICECO_SERVICE_UUID128,
+        command_uuid16=ICECO_COMMAND_UUID16,
+        command_uuid128=ICECO_COMMAND_UUID128,
+        notify_uuid16=ICECO_NOTIFY_UUID16,
+        notify_uuid128=ICECO_NOTIFY_UUID128,
     )
 
     _query_result_future: Future[FridgeData] | None = None

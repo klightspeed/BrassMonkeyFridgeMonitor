@@ -1,13 +1,13 @@
+"""Unit tests for the Iceco fridge module."""
+
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
-from dataclasses import asdict, replace
 from typing import Callable
 
 from bleak.backends.characteristic import BleakGATTCharacteristic
 
-from .. import iceco
 from ..fridge_base import (
     FridgeBatterySaver,
     FridgeConnectionSettings,
@@ -15,6 +15,20 @@ from ..fridge_base import (
     FridgeRunMode,
     FridgeTemperatureUnit,
     FridgeUnitData,
+)
+from ..iceco import (
+    ICECO_COMMAND_UUID16,
+    ICECO_COMMAND_UUID128,
+    ICECO_NOTIFY_UUID16,
+    ICECO_NOTIFY_UUID128,
+    ICECO_SERVICE_UUID16,
+    ICECO_SERVICE_UUID128,
+    batt_saver_map,
+    batt_saver_rev_map,
+    run_mode_map,
+    run_mode_rev_map,
+    temp_unit_map,
+    temp_unit_rev_map,
 )
 from .test_base import (
     MockDeviceInformation,
@@ -24,12 +38,12 @@ from .test_base import (
 )
 
 fridge_settings = FridgeConnectionSettings(
-    service_uuid16=iceco.SERVICE_UUID16,
-    service_uuid128=iceco.SERVICE_UUID128,
-    command_uuid16=iceco.COMMAND_UUID16,
-    command_uuid128=iceco.COMMAND_UUID128,
-    notify_uuid16=iceco.NOTIFY_UUID16,
-    notify_uuid128=iceco.NOTIFY_UUID128,
+    service_uuid16=ICECO_SERVICE_UUID16,
+    service_uuid128=ICECO_SERVICE_UUID128,
+    command_uuid16=ICECO_COMMAND_UUID16,
+    command_uuid128=ICECO_COMMAND_UUID128,
+    notify_uuid16=ICECO_NOTIFY_UUID16,
+    notify_uuid128=ICECO_NOTIFY_UUID128,
 )
 
 
@@ -43,87 +57,69 @@ device_information = MockDeviceInformation(
 
 
 class MockIcecoFridgeService(MockFridgeService):
+    """Mock Iceco fridge service."""
+
     _notify_characteristic: BleakGATTCharacteristic | None = None
     _notify_callback: (
         Callable[[BleakGATTCharacteristic, bytes], None | Awaitable[None]] | None
     ) = None
     _notify_timer: asyncio.TimerHandle | None = None
     _fridge_data: FridgeData
-    _prev_fridge_data: bytes | None = None
+    _last_fridge_data: bytes | None = None
     _fridge_power_state: bool = True
     _notify_semaphore: asyncio.Semaphore
 
     def __init__(self) -> None:
         self._notify_semaphore = asyncio.Semaphore(1)
-        self._fridge_data = FridgeData(
-            powered_on=True,
-            temperature_unit=FridgeTemperatureUnit.Celsius,
-            unit1=FridgeUnitData(current_temperature=2, target_temperature=2, on=True),
-            unit2=FridgeUnitData(current_temperature=2, target_temperature=2, on=False),
-            battery_saver=FridgeBatterySaver.Low,
-            voltage=14.7,
-            run_mode=FridgeRunMode.Max,
+        super().__init__(
+            FridgeData(
+                powered_on=True,
+                temperature_unit=FridgeTemperatureUnit.Celsius,
+                unit1=FridgeUnitData(
+                    current_temperature=2, target_temperature=2, off=False
+                ),
+                unit2=FridgeUnitData(
+                    current_temperature=2, target_temperature=2, off=True
+                ),
+                battery_saver=FridgeBatterySaver.Low,
+                battery_voltage=14.7,
+                run_mode=FridgeRunMode.Max,
+            )
         )
 
     def set_fridge_power_state(self, powered_on: bool) -> None:
+        """Set the fridge power state."""
         self._fridge_power_state = powered_on
 
+    def assert_fridge_data_valid(self, new_fridge_data: FridgeData) -> None:
+        """
+        Assert that the fridge data is valid.
+        """
+        assert new_fridge_data.unit1 is not None
+        assert new_fridge_data.unit2 is not None
+        assert not new_fridge_data.unit1.off
+        assert isinstance(new_fridge_data.temperature_unit, FridgeTemperatureUnit)
+        assert isinstance(new_fridge_data.unit1.current_temperature, int)
+        assert isinstance(new_fridge_data.unit2.current_temperature, int)
+        assert isinstance(new_fridge_data.unit1.target_temperature, int)
+        assert isinstance(new_fridge_data.unit2.target_temperature, int)
+        assert isinstance(new_fridge_data.unit1.off, bool)
+        assert isinstance(new_fridge_data.unit2.off, bool)
+        assert isinstance(new_fridge_data.powered_on, bool)
+        assert isinstance(new_fridge_data.battery_saver, FridgeBatterySaver)
+        assert isinstance(new_fridge_data.battery_voltage, (int, float))
+        assert isinstance(new_fridge_data.run_mode, FridgeRunMode)
+
     async def update_fridge_data(self, **kwargs) -> None:
+        """Update the fridge data with the provided keyword arguments."""
         async with self._notify_semaphore:
-            assert self._fridge_data is not None
-            assert self._fridge_data.unit1 is not None
-            assert self._fridge_data.unit2 is not None
-
-            current_data = asdict(self._fridge_data)
-            current_unit1_data = asdict(self._fridge_data.unit1)
-            current_unit2_data = asdict(self._fridge_data.unit2)
-            del current_data["unit1"]
-            del current_data["unit2"]
-
-            current_data.update({"unit1_" + k: v for k, v in current_unit1_data.items()})
-            current_data.update({"unit2_" + k: v for k, v in current_unit2_data.items()})
-
-            updates = {}
-            unit1_updates = {}
-            unit2_updates = {}
-
-            for key, val in kwargs.items():
-                if val is not None:
-                    if key.startswith("unit1"):
-                        unit1_updates[key[len("unit1_") :]] = val
-                    elif key.startswith("unit2"):
-                        unit2_updates[key[len("unit2_") :]] = val
-                    else:
-                        updates[key] = val
-
-            new_fridge_data = replace(
-                self._fridge_data,
-                **updates,
-                unit1=replace(self._fridge_data.unit1, **unit1_updates),
-                unit2=replace(self._fridge_data.unit2, **unit2_updates),
-            )
-
-            assert new_fridge_data.unit1 is not None
-            assert new_fridge_data.unit2 is not None
-            assert not new_fridge_data.unit1.off
-            assert isinstance(new_fridge_data.temperature_unit, FridgeTemperatureUnit)
-            assert isinstance(new_fridge_data.unit1.current_temperature, int)
-            assert isinstance(new_fridge_data.unit2.current_temperature, int)
-            assert isinstance(new_fridge_data.unit1.target_temperature, int)
-            assert isinstance(new_fridge_data.unit2.target_temperature, int)
-            assert isinstance(new_fridge_data.unit1.off, bool)
-            assert isinstance(new_fridge_data.unit2.off, bool)
-            assert isinstance(new_fridge_data.powered_on, bool)
-            assert isinstance(new_fridge_data.battery_saver, FridgeBatterySaver)
-            assert isinstance(new_fridge_data.battery_voltage, (int, float))
-            assert isinstance(new_fridge_data.run_mode, FridgeRunMode)
-
-            self._fridge_data = new_fridge_data
+            await super().update_fridge_data(**kwargs)
 
             loop = asyncio.get_running_loop()
             loop.call_soon_threadsafe(loop.create_task, self.notify_if_changed())
 
     def _get_fridge_data(self) -> bytes:
+        """Retrieve the current fridge data as a byte string."""
         opcode = 0
         data = self._fridge_data
 
@@ -134,19 +130,20 @@ class MockIcecoFridgeService(MockFridgeService):
         fields = [
             "2" if not data.unit2.off else "1",
             str(int(data.powered_on)),
-            str(iceco.temp_unit_rev_map[data.temperature_unit]),
+            str(temp_unit_rev_map[data.temperature_unit]),
             temp_format % data.unit1.current_temperature,
             temp_format % data.unit2.current_temperature if not data.unit2.off else "000",
             f"{data.unit1.target_temperature:+03d}",
             f"{data.unit2.target_temperature:+03d}" if not data.unit2.off else "000",
-            str(iceco.batt_saver_rev_map[data.battery_saver]),
+            str(batt_saver_rev_map[data.battery_saver]),
             str(int(data.battery_voltage * 10)),
-            str(iceco.run_mode_rev_map[data.run_mode]),
+            str(run_mode_rev_map[data.run_mode]),
         ]
 
         return (f"/S{opcode:02X}/11/" + ",".join(fields) + "\n").encode("ascii")
 
     async def set_fridge_power(self, powered_on: bool) -> None:
+        """Set the fridge power state asynchronously."""
         if powered_on != self._fridge_power_state:
             await self.update_fridge_data(powered_on=powered_on)
 
@@ -156,26 +153,29 @@ class MockIcecoFridgeService(MockFridgeService):
             loop.call_later(delay, lambda: self.set_fridge_power_state(powered_on))
 
     async def notify_immediate(self, data: bytes) -> None:
+        """Notify immediately with the provided data."""
         async with self._notify_semaphore:
             if self._notify_characteristic and self._notify_callback:
                 await self._notify_callback(self._notify_characteristic, data)
 
     async def notify_if_changed(self) -> None:
+        """Notify if the fridge data has changed since the last notification."""
         async with self._notify_semaphore:
             new_data = self._get_fridge_data()
 
-            if new_data == self._prev_fridge_data:
+            if new_data == self._last_fridge_data:
                 return
 
-            self._prev_fridge_data = new_data
+            self._last_fridge_data = new_data
 
             if self._notify_characteristic and self._notify_callback:
                 await self._notify_callback(self._notify_characteristic, new_data)
 
     async def notify_periodic(self) -> None:
+        """Notify periodically with the current fridge data."""
         async with self._notify_semaphore:
             new_data = self._get_fridge_data()
-            self._prev_fridge_data = new_data
+            self._last_fridge_data = new_data
 
             if self._notify_characteristic and self._notify_callback:
                 await self._notify_callback(self._notify_characteristic, new_data)
@@ -184,7 +184,12 @@ class MockIcecoFridgeService(MockFridgeService):
             loop.call_later(15, lambda: asyncio.create_task(self.notify_periodic()))
 
     def _extract_fields(self, data: bytearray) -> tuple[int, list[int] | None]:
-        """Extract the fields from a packet"""
+        """Extract the fields from a packet and return the opcode and fields.
+
+        :param data: The packet data as a bytearray.
+        :return: A tuple containing the opcode and a list of fields
+                 or None if no fields are present.
+        """
         assert isinstance(data, (bytes, bytearray)), "Data must be bytes or bytearray"
         assert data.startswith(b"/S"), "Data must start with /S"
         assert data.endswith(b"\n"), "Data must end with newline"
@@ -208,14 +213,14 @@ class MockIcecoFridgeService(MockFridgeService):
 
         return (opcode, fields)
 
-    async def write(self, characteristic: BleakGATTCharacteristic, data: bytes) -> None:
+    async def write(self, characteristic: BleakGATTCharacteristic, pkt: bytes) -> None:
         """
         Write data to the specified characteristic.
 
         :param characteristic: The GATT characteristic to write to.
-        :param data: The data to write.
+        :param pkt: The data to write.
         """
-        opcode, fields = self._extract_fields(bytearray(data))
+        opcode, fields = self._extract_fields(bytearray(pkt))
 
         if opcode == 0xF2 and fields is None:
             return
@@ -244,15 +249,13 @@ class MockIcecoFridgeService(MockFridgeService):
         if opcode == 0x03:
             await self.update_fridge_data(unit1_target_temperature=operand)
         elif opcode == 0x04:
-            await self.update_fridge_data(battery_saver=iceco.batt_saver_map[operand])
+            await self.update_fridge_data(battery_saver=batt_saver_map[operand])
         elif opcode == 0x05:
             await self.update_fridge_data(unit2_target_temperature=operand)
         elif opcode == 0x06:
-            await self.update_fridge_data(run_mode=iceco.run_mode_map[operand])
+            await self.update_fridge_data(run_mode=run_mode_map[operand])
         elif opcode == 0x07:
-            await self.update_fridge_data(
-                temperature_unit=iceco.temperature_unit_map[operand]
-            )
+            await self.update_fridge_data(temperature_unit=temp_unit_map[operand])
 
         return
 
@@ -299,6 +302,7 @@ class MockIcecoFridgeService(MockFridgeService):
 
 
 def create_mock_iceco_client():
+    """Create a mock Iceco BLE client."""
     return create_mock_bleak_client(
         ble_device_or_address="12:34:56:78:9A:BC",
         settings=fridge_settings,
