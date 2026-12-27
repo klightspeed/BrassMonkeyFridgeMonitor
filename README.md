@@ -264,9 +264,9 @@ In hex, these are two writes, followed by a notify:
 
 The `/SF2/1` command appears to be a filler command to ensure any partially-formed command in a serial buffer is invalidated.
 
-Only the first valid command in a packet is executed, and commands may not be processed if they span multiple packets.
+Only the first line with a valid command in a packet is executed, and commands may not be processed if they span multiple packets.
 
-Commands are not processed if they do not end with a newline.
+Commands require a terminating newline to be processed.
 
 The fridge takes up to 500ms to apply the requested change in response to a command, and any readings before that can have the old settings.
 
@@ -305,4 +305,4 @@ Opcode | Name                 | Argument
 06     | Set Run Mode         | 1 = Eco, 2 = Max
 07     | Set Unit             | 1 = Celsius, 2 = Fahrenheit
 
-Opcode 02 was not seen in the commands issued by the Kings Fridge app.
+Opcode 02 was not seen in the commands issued by the Kings Fridge app. As a guess, it is probably for devices without separator detection.
