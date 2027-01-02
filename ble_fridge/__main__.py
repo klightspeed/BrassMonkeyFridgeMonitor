@@ -19,6 +19,15 @@ def print_fridge_data(data: FridgeData):
     print(json.dumps(data.to_dict()))
 
 
+def positive_int(value: str) -> int:
+    """Parse a positive integer command-line value."""
+
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("value must be greater than zero")
+    return parsed
+
+
 def main():
     """fridge.py entry point when run as a script"""
     parser = argparse.ArgumentParser(
@@ -50,9 +59,18 @@ def main():
     )
 
     parser.add_argument(
+        "-L",
+        "--log-level",
+        type=str.upper,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        default="WARNING",
+        help="Set log level (default: WARNING)",
+    )
+
+    parser.add_argument(
         "-t",
         "--pollinterval",
-        type=int,
+        type=positive_int,
         default=10,
         metavar="SECONDS",
         help="Poll interval in seconds (default: 10)",
@@ -63,14 +81,28 @@ def main():
         "--fridge-type",
         type=str,
         default="autodetect",
-        help="Fridge type: autodetect (default), alpicool/brassmonkey, or iceco/kings",
+        help=(
+            "Fridge type: autodetect (default), "
+            "alpicool/brassmonkey/maentum/festivalplugins, or iceco/kings"
+        ),
         metavar="TYPE",
-        choices=["autodetect", "alpicool", "brassmonkey", "iceco", "kings"],
+        choices=[
+            "autodetect",
+            "alpicool",
+            "brassmonkey",
+            "maentum",
+            "festivalplugins",
+            "iceco",
+            "kings",
+        ],
     )
 
     args = parser.parse_args()
 
-    logging.basicConfig()
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     try:
         asyncio.run(

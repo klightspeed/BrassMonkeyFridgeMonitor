@@ -406,52 +406,83 @@ class AlpicoolFridge(Fridge):
     def _notify_callback(self, sender: BleakGATTCharacteristic, data: bytearray):
         """Callback for BLE notify"""
 
-        cmd = struct.unpack_from("B", data, 0)[0]
+        if not data:
+            return
 
-        if cmd == AlpicoolFridgeCommand.Bind:
-            self._notify_bind(struct.unpack_from("B", data, 1)[0])
-        elif cmd == AlpicoolFridgeCommand.Query:
-            self._notify_query(decode_fridge_data(data[1:]))
-        elif cmd == AlpicoolFridgeCommand.Set:
-            self._notify_set(decode_fridge_data(data[1:]))
-        elif cmd == AlpicoolFridgeCommand.Reset:
-            self._notify_reset(decode_fridge_data(data[1:]))
-        elif cmd == AlpicoolFridgeCommand.SetUnit1Target:
-            self._notify_set_unit1_target_temperature(struct.unpack_from("b", data, 1)[0])
-        elif cmd == AlpicoolFridgeCommand.SetUnit2Target:
-            self._notify_set_unit2_target_temperature(struct.unpack_from("b", data, 1)[0])
+        try:
+            cmd = struct.unpack_from("B", data, 0)[0]
+
+            if cmd == AlpicoolFridgeCommand.Bind:
+                self._notify_bind(struct.unpack_from("B", data, 1)[0])
+            elif cmd == AlpicoolFridgeCommand.Query:
+                self._notify_query(decode_fridge_data(data[1:]))
+            elif cmd == AlpicoolFridgeCommand.Set:
+                self._notify_set(decode_fridge_data(data[1:]))
+            elif cmd == AlpicoolFridgeCommand.Reset:
+                self._notify_reset(decode_fridge_data(data[1:]))
+            elif cmd == AlpicoolFridgeCommand.SetUnit1Target:
+                self._notify_set_unit1_target_temperature(
+                    struct.unpack_from("b", data, 1)[0]
+                )
+            elif cmd == AlpicoolFridgeCommand.SetUnit2Target:
+                self._notify_set_unit2_target_temperature(
+                    struct.unpack_from("b", data, 1)[0]
+                )
+            else:
+                logger.warning("Unknown Alpicool response code: 0x%02X", cmd)
+        except (KeyError, struct.error, ValueError) as error:
+            logger.warning("Invalid Alpicool notification: %s", error)
 
     def _notify_bind(self, data: int):
         """Callback for Bind response"""
-        if isinstance(self._bind_result_future, Future):
+        if (
+            isinstance(self._bind_result_future, Future)
+            and not self._bind_result_future.done()
+        ):
             self._bind_result_future.set_result(data)
 
     def _notify_query(self, data: AlpicoolFridgeData):
         """Callback for Query response"""
+        logger.info("Alpicool query notification received")
         if self.on_query_response is not None:
             self.on_query_response(data)
 
-        if isinstance(self._query_result_future, Future):
+        if (
+            isinstance(self._query_result_future, Future)
+            and not self._query_result_future.done()
+        ):
             self._query_result_future.set_result(data)
 
     def _notify_set(self, data: AlpicoolFridgeData):
         """Callback for Set response"""
-        if isinstance(self._set_result_future, Future):
+        if (
+            isinstance(self._set_result_future, Future)
+            and not self._set_result_future.done()
+        ):
             self._set_result_future.set_result(data)
 
     def _notify_reset(self, data: AlpicoolFridgeData):
         """Callback for Reset response"""
-        if isinstance(self._reset_result_future, Future):
+        if (
+            isinstance(self._reset_result_future, Future)
+            and not self._reset_result_future.done()
+        ):
             self._reset_result_future.set_result(data)
 
     def _notify_set_unit1_target_temperature(self, data: int):
         """Callback for Set Unit 1 Target Temperature response"""
-        if isinstance(self._set_unit1_result_future, Future):
+        if (
+            isinstance(self._set_unit1_result_future, Future)
+            and not self._set_unit1_result_future.done()
+        ):
             self._set_unit1_result_future.set_result(data)
 
     def _notify_set_unit2_target_temperature(self, data: int):
         """Callback for Set Unit 2 Target Temperature response"""
-        if isinstance(self._set_unit2_result_future, Future):
+        if (
+            isinstance(self._set_unit2_result_future, Future)
+            and not self._set_unit2_result_future.done()
+        ):
             self._set_unit2_result_future.set_result(data)
 
     async def _send_command(self, pkt: bytes):
@@ -460,7 +491,9 @@ class AlpicoolFridge(Fridge):
         if self.verbose:
             sys.stderr.write(f"Send: {pkt.hex()}\n")
 
-        await self.client.write_gatt_char(self.command_characteristic, pkt, response=True)
+        await self.client.write_gatt_char(
+            self.command_characteristic, pkt, response=False
+        )
 
     async def _send_bind_command(self):
         """Send a Bind command"""
@@ -471,6 +504,7 @@ class AlpicoolFridge(Fridge):
         """Send a Query command"""
         pkt = encode_query_command()
         await self._send_command(pkt)
+        logger.info("Alpicool query command sent; waiting for notification")
 
     async def _send_set_command(self, data: AlpicoolFridgeData):
         """Send a Set command"""
@@ -508,7 +542,7 @@ class AlpicoolFridge(Fridge):
             ):
                 return False
 
-        return super().try_associate(autodetect=autodetect)
+        return await super().try_associate(autodetect=autodetect)
 
     @property
     def needs_query(self) -> bool:

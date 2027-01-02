@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
+from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
 
 from ble_fridge import FridgeData
 from ble_fridge.runner import run
+
+logger = logging.getLogger(__name__)
 
 
 class FridgeMQTT:
@@ -31,6 +35,8 @@ class FridgeMQTT:
     def __init__(self, addr: str, mqttc: mqtt.Client):
         self.addr = addr
         self.mqttc = mqttc
+        self.previous_data = None
+        self._offline_timer = None
 
     def publish_data(self, data: FridgeData):
         """Publish the current fridge status to the MQTT broker"""
@@ -40,12 +46,15 @@ class FridgeMQTT:
             self._offline_timer = None
 
         if self.previous_data is None:
-            self.mqttc.publish(f"fridge/{self.addr}/online", True)
+            self.mqttc.publish(f"fridge/{self.addr}/online", "true", retain=True)
 
-        if self.previous_data is None or data != self.previous_data:
-            info = data.to_dict()
-
-            self.mqttc.publish(f"fridge/{self.addr}/state", info)
+        info = data.to_dict()
+        info["timestamp"] = (
+            datetime.now(timezone.utc)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+        self.mqttc.publish(f"fridge/{self.addr}/state", json.dumps(info), retain=True)
 
         self.previous_data = data
         loop = asyncio.get_event_loop()
@@ -54,8 +63,21 @@ class FridgeMQTT:
     def publish_offline(self):
         """Publish offline status to the MQTT broker"""
 
-        self.mqttc.publish(f"fridge/{self.addr}/online", False)
+        if self._offline_timer is not None:
+            self._offline_timer.cancel()
+            self._offline_timer = None
+
+        self.mqttc.publish(f"fridge/{self.addr}/online", "false", retain=True)
         self.previous_data = None
+
+
+def positive_int(value: str) -> int:
+    """Parse a positive integer command-line value."""
+
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("value must be greater than zero")
+    return parsed
 
 
 def main():
@@ -90,9 +112,17 @@ def main():
         help="Write command and notification frames to the console",
     )
     parser.add_argument(
+        "-L",
+        "--log-level",
+        type=str.upper,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        default="WARNING",
+        help="Set log level (default: WARNING)",
+    )
+    parser.add_argument(
         "-t",
         "--pollinterval",
-        type=int,
+        type=positive_int,
         default=10,
         help="Poll interval in seconds (default: 10)",
     )
@@ -101,20 +131,29 @@ def main():
         "--fridge-type",
         type=str,
         default="autodetect",
-        help="Fridge type: autodetect (default), alpicool/brassmonkey, or iceco/kings",
+        help=(
+            "Fridge type: autodetect (default), "
+            "alpicool/brassmonkey/maentum/festivalplugins, or iceco/kings"
+        ),
         metavar="TYPE",
-        choices=["autodetect", "alpicool", "brassmonkey", "iceco", "kings"],
+        choices=[
+            "autodetect",
+            "alpicool",
+            "brassmonkey",
+            "maentum",
+            "festivalplugins",
+            "iceco",
+            "kings",
+        ],
     )
-    host_group = parser.add_mutually_exclusive_group(required=True)
-    host_group.add_argument(
-        "-h", "--mqtt-host", type=str, help="MQTT host name / ip address"
+    parser.add_argument(
+        "-h", "--mqtt-host", required=True, type=str, help="MQTT host name / ip address"
     )
-    host_group.add_argument("-s", "--mqtt-socket", type=str, help="MQTT unix socket path")
     parser.add_argument(
         "-T",
         "--mqtt-transport",
         type=str,
-        choices=["tcp", "websockets", "unix"],
+        choices=["tcp", "websockets"],
         default="tcp",
         help="MQTT transport",
     )
@@ -122,19 +161,29 @@ def main():
 
     args = parser.parse_args()
 
-    logging.basicConfig()
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     mqtt_transport = args.mqtt_transport
     mqtt_host = args.mqtt_host
 
-    if args.mqtt_socket is not None:
-        mqtt_transport = "unix"
-        mqtt_host = args.mqtt_socket
-
     mqttc = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, transport=mqtt_transport)
 
-    mqttc.connect(mqtt_host, args.mqtt_port, 60)
+    def on_connect(_client, _userdata, _flags, reason_code, _properties):
+        if reason_code != 0:
+            logger.error("MQTT connection failed: %s", reason_code)
+        else:
+            logger.info("Connected to MQTT broker %s:%d", mqtt_host, args.mqtt_port)
 
+    def on_disconnect(_client, _userdata, _disconnect_flags, reason_code, _properties):
+        logger.warning("Disconnected from MQTT broker: %s", reason_code)
+
+    mqttc.on_connect = on_connect
+    mqttc.on_disconnect = on_disconnect
+
+    mqttc.connect_async(mqtt_host, args.mqtt_port, 60)
     mqttc.loop_start()
     fridge_mqtt = FridgeMQTT(args.address, mqttc)
 
@@ -155,6 +204,7 @@ def main():
         sys.stderr.write("Exiting\n")
     finally:
         fridge_mqtt.publish_offline()
+        mqttc.disconnect()
         mqttc.loop_stop()
 
 

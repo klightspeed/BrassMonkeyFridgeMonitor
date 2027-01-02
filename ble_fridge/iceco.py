@@ -209,34 +209,42 @@ class IcecoFridge(Fridge):
         if self.on_query_response is not None:
             self.on_query_response(fridge_data)
 
-        if isinstance(self._query_result_future, Future):
+        if (
+            isinstance(self._query_result_future, Future)
+            and not self._query_result_future.done()
+        ):
             self._query_result_future.set_result(fridge_data)
 
-        for future, value, desired in [
+        set_results = (
             (
                 self._set_temp_unit_result_future,
                 fridge_data.temperature_unit,
                 self._set_temp_unit_value,
+                "temperature_unit",
             ),
             (
                 self._set_runmode_result_future,
                 fridge_data.run_mode,
                 self._set_runmode_value,
+                "run_mode",
             ),
             (
                 self._set_batt_saver_result_future,
                 fridge_data.battery_saver,
                 self._set_batt_saver_value,
+                "battery_saver",
             ),
             (
                 self._set_power_result_future,
                 fridge_data.powered_on,
                 self._set_power_value,
+                "power",
             ),
             (
                 self._set_unit1_result_future,
                 fridge_data.unit1.target_temperature,
                 self._set_unit1_value,
+                "unit1",
             ),
             (
                 self._set_unit2_result_future,
@@ -246,21 +254,29 @@ class IcecoFridge(Fridge):
                     else None
                 ),
                 self._set_unit2_value,
+                "unit2",
             ),
-        ]:
+        )
+
+        for future, value, desired, setting in set_results:
             if (
                 isinstance(future, Future)
                 and not future.done()
                 and (desired is None or value == desired)
             ):
                 future.set_result(value)
-
-        self._set_temp_unit_value = None
-        self._set_runmode_value = None
-        self._set_batt_saver_value = None
-        self._set_power_value = None
-        self._set_unit1_value = None
-        self._set_unit2_value = None
+                if setting == "temperature_unit":
+                    self._set_temp_unit_value = None
+                elif setting == "run_mode":
+                    self._set_runmode_value = None
+                elif setting == "battery_saver":
+                    self._set_batt_saver_value = None
+                elif setting == "power":
+                    self._set_power_value = None
+                elif setting == "unit1":
+                    self._set_unit1_value = None
+                elif setting == "unit2":
+                    self._set_unit2_value = None
 
     async def try_associate(self, autodetect: bool = True) -> bool:
         """
