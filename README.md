@@ -249,7 +249,9 @@ When connecting to a refrigerator, the Kings Fridge app sends the following comm
 /S00/1/-01
 ```
 
-The fridge then sends a readings notification of the form (apparently triggered by one of these two commands):
+The `/SF2/1` command appears to be a filler command to ensure any partially-formed command in a serial buffer is invalidated.
+
+In response to the second command, the fridge then sends a readings notification of the form:
 ```
 /S00/11/1,1,1,+02,000,+02,000,1,147,2
 ```
@@ -261,8 +263,6 @@ In hex, these are two writes, followed by a notify:
 2026-12-26 16:35:39.899362  0xfff1  Write   2f 53 30 30 2f 31 2f 2d 30 31 0a
 2026-12-26 16:35:39.950734  0xfff4  Notify  2f 53 30 30 2f 31 31 2f 31 2c 31 2c 31 2c 2b 30 32 2c 30 30 30 2c 2b 30 32 2c 30 30 30 2c 31 2c 31 34 37 2c 32 0a
 ```
-
-The `/SF2/1` command appears to be a filler command to ensure any partially-formed command in a serial buffer is invalidated.
 
 Only the first line with a valid command in a packet is executed, and commands may not be processed if they span multiple packets.
 
@@ -293,7 +293,7 @@ The refrigerator has a magnetic sensor to detect when the zone divider is insert
 
 ### Command Opcodes
 
-Except for opcode F2, which has no argument, all observed command opcodes have a single `%03d` numeric argument
+All observed valid commands have a single `%03d` numeric argument
 
 Opcode | Name                 | Argument
 -------|----------------------|---------
@@ -306,3 +306,5 @@ Opcode | Name                 | Argument
 07     | Set Unit             | 1 = Celsius, 2 = Fahrenheit
 
 Opcode 02 was not seen in the commands issued by the Kings Fridge app. As a guess, it is probably for devices without separator detection.
+
+Opcode 00 (Send last status) sends the last recorded status. It appears the interface relies on the fridge controller to take readings, and the fridge controller is powered off when the fridge is in the soft-off state.
