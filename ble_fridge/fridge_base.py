@@ -4,6 +4,7 @@ Base classes and data structures for fridge communication over BLE.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from abc import ABC, abstractmethod
@@ -118,6 +119,7 @@ class Fridge(ABC):
     settings: FridgeConnectionSettings = None
 
     _last_packet: bytes | bytearray | None = None
+    _subscribed: bool = False
 
     def __init__(self, client: BleakClient | BLEDevice | str, verbose: bool):
         if isinstance(client, BleakClient):
@@ -126,33 +128,50 @@ class Fridge(ABC):
             self.client = BleakClient(client)
 
         self.verbose = verbose
+        self._last_packet = None
+        self._subscribed = False
 
     async def connect(self):
         """Connect to the BLE fridge"""
-        for _ in range(2):
+        logger.info("Opening BLE connection")
+        for attempt in range(1, 3):
             try:
-                await self.client.connect()
+                await asyncio.wait_for(self.client.connect(), 20)
                 break
+            except TimeoutError:
+                logger.warning("BLE connection attempt %d timed out", attempt)
             except BleakError as e:
-                if e.args[0] == "failed to discover services, device disconnected":
-                    logger.info("Retrying after connect failed with: %s", e.args[0])
-                    continue
-                if e.args[0] == "Could not get GATT services: Unreachable":
-                    logger.info("Retrying after connect failed with: %s", e.args[0])
+                message = str(e)
+                if attempt == 1 and message in (
+                    "failed to discover services, device disconnected",
+                    "Could not get GATT services: Unreachable",
+                ):
+                    logger.info("Retrying after connect failed with: %s", message)
                     continue
                 raise
-            except TimeoutError:
-                continue
         else:
-            await self.client.connect()
+            raise TimeoutError("BLE connection timed out twice")
 
+        if not self.client.is_connected:
+            raise BleakError("BLE client is not connected")
+
+        logger.info("BLE connected; discovering required GATT characteristics")
         if not await self.try_associate():
             await self.disconnect()
             raise ValueError("Required GATT characteristics not found")
 
-        await self.client.start_notify(
-            self.notify_characteristic, self._notify_callback_base
+        logger.info("Required GATT characteristics found; enabling notifications")
+        await self._subscribe()
+        logger.info("BLE notifications enabled")
+
+    async def _subscribe(self):
+        await asyncio.wait_for(
+            self.client.start_notify(
+                self.notify_characteristic, self._notify_callback_base
+            ),
+            10,
         )
+        self._subscribed = True
 
     async def try_associate(self, autodetect: bool = True) -> bool:
         """
@@ -184,7 +203,19 @@ class Fridge(ABC):
 
     async def disconnect(self):
         """Disconnect from the BLE fridge"""
-        await self.client.disconnect()
+        if self._subscribed:
+            try:
+                await asyncio.wait_for(
+                    self.client.stop_notify(self.notify_characteristic), 10
+                )
+            except (BleakError, TimeoutError):
+                logger.info("Failed to stop BLE notifications")
+        try:
+            await asyncio.wait_for(self.client.disconnect(), 10)
+        except TimeoutError:
+            logger.warning("BLE disconnect timed out")
+        self._subscribed = False
+        self._last_packet = None
 
     async def __aenter__(self):
         if (
@@ -193,6 +224,9 @@ class Fridge(ABC):
             or not self.client.is_connected
         ):
             await self.connect()
+        elif not self._subscribed:
+            # autodetect leaves the client connected but not subscribed
+            await self._subscribe()
 
         return self
 
